@@ -5,6 +5,10 @@
 -- Inter (Creator Store font 12187365364): built for small UI text, taller x-height than Ubuntu.
 local FONT_FAMILY = "rbxassetid://12187365364";
 local MONO_FAMILY = "rbxasset://fonts/families/RobotoMono.json";
+-- Bundles bake in the brand logo URL, and this module loads live from mio-ui, so the current logo is chosen here.
+-- A new URL (not a new file at the old one) is what refreshes it: clients cache logos by URL.
+local LEGACY_LOGO = "https://raw.githubusercontent.com/sysscan/miopub/main/shared/mioicon.png";
+local CURRENT_LOGO = "https://raw.githubusercontent.com/sysscan/miopub/main/shared/mioicon-xmas.png";
 
 -- Utilities
 local function FontFace( Family: string, Weight: Enum.FontWeight ): Font?
@@ -97,7 +101,7 @@ local Brand = shared.__HubBrand;
 
 if ( typeof( Brand ) == "table" ) then
 	if ( typeof( Brand.logoImage ) == "string" and Brand.logoImage ~= "" ) then
-		Theme.active.logoImage = Brand.logoImage;
+		Theme.active.logoImage = Brand.logoImage == LEGACY_LOGO and CURRENT_LOGO or Brand.logoImage;
 		Theme.active.logoImageAlt = Brand.logoImage;
 	end
 

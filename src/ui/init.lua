@@ -1051,9 +1051,10 @@ function UI.create(opts)
 				P.listLayout( List, 4 );
 				local RefreshList;
 
+				-- Row buttons are destroyed on every list refresh, which disconnects them, so they stay out of the
+				-- menu maid (it would keep every dead row alive until unload).
 				local function RowButton( Parent: Instance, Label: string, Primary: boolean, Action: ( ) -> ( ) )
 					local Button = Common.clickable( Parent, theme, {
-						maid = maid;
 						getBaseColor = function( ) return Primary and theme.accent or theme.control; end;
 						getHoverColor = function( ) return Primary and theme.accentBright or theme.controlHover; end;
 					} );
@@ -1062,7 +1063,7 @@ function UI.create(opts)
 					Button.FontFace = theme.fontFaceMedium;
 					Button.TextSize = theme.textSizeSmall;
 					Button.TextColor3 = Primary and theme.background or theme.text;
-					maid : give( Button.Activated : Connect( Action ) );
+					Button.Activated : Connect( Action );
 					return Button;
 				end
 
@@ -1249,11 +1250,12 @@ function UI.create(opts)
 				Chip.BackgroundColor3 = theme.control;
 				P.corner( Chip, theme.cornerSmall );
 				P.stroke( Chip, Conflict and theme.negative or theme.stroke, 1, Conflict and 0.2 or 0 );
-				maid : give( Row.MouseEnter : Connect( function( ) Row.BackgroundTransparency = 0.5; end ) );
-				maid : give( Row.MouseLeave : Connect( function( ) Row.BackgroundTransparency = 1; end ) );
+				-- Rows are rebuilt each time Settings opens; Destroy disconnects these, so the menu maid doesn't hold them.
+				Row.MouseEnter : Connect( function( ) Row.BackgroundTransparency = 0.5; end );
+				Row.MouseLeave : Connect( function( ) Row.BackgroundTransparency = 1; end );
 
 				if ( Bind.entry ) then
-					maid : give( Row.Activated : Connect( function( ) Workspace.open( Bind.entry ); end ) );
+					Row.Activated : Connect( function( ) Workspace.open( Bind.entry ); end );
 				end
 			end
 		end
@@ -1280,6 +1282,28 @@ function UI.create(opts)
 
 			local Look = settingsPage : addSection( "Appearance" );
 			COMPONENTS.segmented( Look, { key = "BackgroundStyle"; label = "Background"; options = { "Brand", "Midnight", "Graphite" }; onChange = Refresh }, hubCtx );
+
+			-- Dragging the picker changes the colour every frame, and refreshTheme re-lays out the whole menu, so
+			-- the refresh runs at once and then at most once per interval, always ending on the latest colour.
+			local ACCENT_REFRESH_INTERVAL = 0.1;
+			local PendingAccent: Color3? = nil;
+			local AccentThrottled = false;
+
+			local function FlushAccent( )
+				AccentThrottled = false;
+
+				if ( controller._destroyed ) or ( not PendingAccent ) then
+					return;
+				end
+
+				local Color = PendingAccent;
+				PendingAccent = nil;
+				AccentThrottled = true;
+				applyAccent( theme, Color );
+				controller : refreshTheme( );
+				task.delay( ACCENT_REFRESH_INTERVAL, FlushAccent );
+			end
+
 			local accentControl = COMPONENTS.color( Look, {
 				key = "AccentColor";
 				label = "Accent";
@@ -1287,8 +1311,11 @@ function UI.create(opts)
 				onChange = function( Color: Color3 )
 					-- markDirty happens via hubCtx.dispatch, which the colour picker calls right after onChange.
 					hubCtx.config.AccentCustomized = true;
-					applyAccent( theme, Color );
-					controller : refreshTheme( );
+					PendingAccent = Color;
+
+					if ( not AccentThrottled ) then
+						FlushAccent( );
+					end
 				end;
 			}, hubCtx );
 			COMPONENTS.button( Look, {
@@ -1296,6 +1323,8 @@ function UI.create(opts)
 				onClick = function( )
 					hubCtx.config.AccentCustomized = false;
 					ConfigStore.markDirty( HUB_CONFIG_NAME );
+					-- A drag colour still waiting on the throttle would otherwise land after the reset.
+					PendingAccent = nil;
 					accentControl.set( brandDefaultAccent, true );
 					restoreAccentPalette( theme, brandPalette );
 					controller : refreshTheme( );

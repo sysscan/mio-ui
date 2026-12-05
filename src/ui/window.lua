@@ -306,9 +306,19 @@ function Window : _paint( Painter: ( any ) -> ( ) )
 	Painter( self.theme );
 end
 
-function Window : _hover( Button: GuiButton, OnChange: ( boolean ) -> ( ) )
-	self : _give( Button.MouseEnter : Connect( function( ) OnChange( true ); end ) );
-	self : _give( Button.MouseLeave : Connect( function( ) OnChange( false ); end ) );
+-- Transient buttons (section chips and tabs) are destroyed and rebuilt on every page switch, resize and theme
+-- change. Destroy disconnects their connections, so they stay out of the window maid, which would otherwise
+-- keep every dead button alive until unload.
+function Window : _hover( Button: GuiButton, OnChange: ( boolean ) -> ( ), Transient: boolean? )
+	local Enter = Button.MouseEnter : Connect( function( ) OnChange( true ); end );
+	local Leave = Button.MouseLeave : Connect( function( ) OnChange( false ); end );
+
+	if ( Transient ) then
+		return;
+	end
+
+	self : _give( Enter );
+	self : _give( Leave );
 end
 
 function Window : _iconButton( Parent: Instance, IconName: string, Size: number ): ( TextButton, ImageLabel? )
@@ -1133,10 +1143,10 @@ function Window : _buildChips( Page: any )
 		self : _hover( Chip, function( State: boolean )
 			Chip.TextColor3 = State and self.theme.text or self.theme.textDim;
 			Stroke.Color = State and self.theme.strokeBright or self.theme.stroke;
-		end );
-		self : _give( Chip.Activated : Connect( function( )
+		end, true );
+		Chip.Activated : Connect( function( )
 			self : revealSection( Page, Section );
-		end ) );
+		end );
 	end
 end
 
@@ -1183,10 +1193,10 @@ function Window : _buildSectionTabs( Page: any, Show: boolean )
 		self : _hover( Tab, function( State: boolean )
 			Tab.TextColor3 = State and self.theme.text or self.theme.textDim;
 			Tab.BackgroundTransparency = State and 0.6 or 1;
-		end );
-		self : _give( Tab.Activated : Connect( function( )
+		end, true );
+		Tab.Activated : Connect( function( )
 			self : revealSection( Page, Section );
-		end ) );
+		end );
 	end
 end
 
@@ -1196,6 +1206,10 @@ function Window : revealSection( Page: any, Section: any )
 	end
 
 	task.defer( function( )
+		if ( self._destroyed ) then
+			return;
+		end
+
 		local Scroll = Page.scroll;
 		local Scale = self : pixelScale( );
 		local Offset = ( Section.card.AbsolutePosition.Y - Scroll.AbsolutePosition.Y ) / Scale + Scroll.CanvasPosition.Y;

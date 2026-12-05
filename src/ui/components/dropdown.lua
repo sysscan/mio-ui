@@ -26,6 +26,10 @@ return function(section: Instance, spec, ctx)
 	local theme = ctx.theme
 	local key = spec.key
 	local multi = spec.multi == true or spec.multiple == true
+	-- A getOptions list is built from live game state, which can be partial (streaming) or stale (refreshed only
+	-- when opened). A saved value missing from it is kept rather than replaced, so a load or autosave never
+	-- overwrites the player's choice with whatever happens to be listed first.
+	local dynamic = typeof(spec.getOptions) == "function"
 	if ctx.config[key] == nil then
 		if multi then
 			ctx.config[key] = if typeof(spec.default) == "table" then table.clone(spec.default) else {}
@@ -238,6 +242,9 @@ return function(section: Instance, spec, ctx)
 				return optLabel(o)
 			end
 		end
+		if dynamic and ctx.config[key] ~= nil then
+			return tostring(ctx.config[key])
+		end
 		return options[1] and optLabel(options[1]) or "-"
 	end
 
@@ -317,12 +324,15 @@ return function(section: Instance, spec, ctx)
 			local filtered = {}
 			if typeof(value) == "table" then
 				for _, selected in value do
-					if valid[selected] and table.find(filtered, selected) == nil then
+					if (valid[selected] or (dynamic and selected ~= nil)) and table.find(filtered, selected) == nil then
 						table.insert(filtered, selected)
 					end
 				end
 			end
 			return filtered
+		end
+		if dynamic and value ~= nil then
+			return value
 		end
 		return if valid[value] then value else optValue(options[1])
 	end

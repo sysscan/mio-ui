@@ -2,8 +2,11 @@
 -- listeners, and the standard row / field / clickable building blocks.
 
 -- Dependencies
+local Services = require( "core/services.lua" );
 local P = require( "ui/primitives.lua" );
 local Runtime = require( "core/runtime.lua" );
+
+local UserInputService = Services.UserInputService;
 
 -- Main
 local Common = { };
@@ -52,6 +55,67 @@ function Common.connect( Context: any, Signal: RBXScriptSignal, Callback: ( ...a
 	end
 
 	return Connection;
+end
+
+-- One press-and-drag gesture. The global move and release listeners exist only while a press is held: a
+-- control that kept them for its whole life ran a Lua callback on every mouse move for every slider in the
+-- menu. Returns Start( Input ), which begins a drag and reports false while one is already held. The build
+-- maid gets a single stop, so repeated drags never grow it.
+function Common.drag( Context: any, OnMove: ( InputObject ) -> ( ), OnEnd: ( ( ) -> ( ) )? ): ( InputObject ) -> boolean
+	local ActiveInput: InputObject? = nil;
+	local MoveConnection: RBXScriptConnection? = nil;
+	local EndConnection: RBXScriptConnection? = nil;
+
+	local function Stop( )
+		if ( MoveConnection ) then
+			MoveConnection : Disconnect( );
+			MoveConnection = nil;
+		end
+
+		if ( EndConnection ) then
+			EndConnection : Disconnect( );
+			EndConnection = nil;
+		end
+
+		ActiveInput = nil;
+	end
+
+	if ( Context and Context.maid ) then
+		Context.maid : give( Stop );
+	end
+
+	return function( Input: InputObject ): boolean
+		if ( ActiveInput ) then
+			return false;
+		end
+
+		ActiveInput = Input;
+
+		local Touch = Input.UserInputType == Enum.UserInputType.Touch;
+
+		MoveConnection = UserInputService.InputChanged : Connect( function( Changed: InputObject )
+			if ( Touch and Changed ~= Input ) then
+				return;
+			end
+
+			if ( not Touch ) and ( Changed.UserInputType ~= Enum.UserInputType.MouseMovement ) then
+				return;
+			end
+
+			Common.safeCall( Context, "drag move", OnMove, Changed );
+		end );
+
+		EndConnection = UserInputService.InputEnded : Connect( function( Ended: InputObject )
+			if ( Ended ~= Input ) then
+				return;
+			end
+
+			Stop( );
+			Common.safeCall( Context, "drag end", OnEnd );
+		end );
+
+		return true;
+	end;
 end
 
 function Common.onTheme( Context: any, Callback: any ): any

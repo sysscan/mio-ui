@@ -1,10 +1,7 @@
-local Services = require("core/services.lua")
 local Util = require("core/util.lua")
 local Theme = require("ui/theme.lua")
 local P = require("ui/primitives.lua")
 local Common = require("ui/components/common.lua")
-
-local UserInputService = Services.UserInputService
 
 return function(section: Instance, spec, ctx)
 	local theme = ctx.theme
@@ -189,8 +186,6 @@ return function(section: Instance, spec, ctx)
 		end)
 	end
 
-	local activeSVInput: InputObject? = nil
-	local activeHueInput: InputObject? = nil
 	local function updateSV(px: number, py: number)
 		local pos = svBox.AbsolutePosition
 		local size = svBox.AbsoluteSize
@@ -205,39 +200,31 @@ return function(section: Instance, spec, ctx)
 		applyToConfig(true)
 	end
 
+	-- One gesture drives either the SV square or the hue bar, never both at once.
+	local dragTarget: string? = nil
+	local startDrag = Common.drag(ctx, function(input)
+		if dragTarget == "sv" then
+			updateSV(input.Position.X, input.Position.Y)
+		elseif dragTarget == "hue" then
+			updateHue(input.Position.Y)
+		end
+	end)
+	local function isPress(input): boolean
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+
 	Common.connect(ctx, svBox.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if activeSVInput or activeHueInput then return end
-			activeSVInput = input
-			activeHueInput = nil
+		if isPress(input) and startDrag(input) then
+			dragTarget = "sv"
 			updateSV(input.Position.X, input.Position.Y)
 		end
 	end)
 	Common.connect(ctx, hueBar.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if activeSVInput or activeHueInput then return end
-			activeHueInput = input
-			activeSVInput = nil
+		if isPress(input) and startDrag(input) then
+			dragTarget = "hue"
 			updateHue(input.Position.Y)
 		end
 	end)
-	ctx.maid:give(UserInputService.InputChanged:Connect(function(input)
-		if activeSVInput and ((activeSVInput.UserInputType == Enum.UserInputType.Touch and input == activeSVInput)
-			or (activeSVInput.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType == Enum.UserInputType.MouseMovement)) then
-			updateSV(input.Position.X, input.Position.Y)
-		elseif activeHueInput and ((activeHueInput.UserInputType == Enum.UserInputType.Touch and input == activeHueInput)
-			or (activeHueInput.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType == Enum.UserInputType.MouseMovement)) then
-			updateHue(input.Position.Y)
-		end
-	end))
-	ctx.maid:give(UserInputService.InputEnded:Connect(function(input)
-		if input == activeSVInput then
-			activeSVInput = nil
-		end
-		if input == activeHueInput then
-			activeHueInput = nil
-		end
-	end))
 
 	local open = false
 	Common.connect(ctx, swatchBtn.MouseButton1Click, function()

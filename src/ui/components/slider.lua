@@ -137,7 +137,6 @@ return function(section: Instance, spec, ctx)
 		Editor.Text = tostring( value );
 	end );
 
-	local activeInput: InputObject? = nil
 	local function updateFromX(x: number)
 		local absPos = track.AbsolutePosition.X
 		local absSize = track.AbsoluteSize.X
@@ -145,13 +144,18 @@ return function(section: Instance, spec, ctx)
 		control.set(minV + alpha * (maxV - minV))
 	end
 
-	Common.connect(ctx, track.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if activeInput then return end
-			activeInput = input
-			updateFromX(input.Position.X)
-		end
+	local startDrag = Common.drag(ctx, function(input)
+		updateFromX(input.Position.X)
 	end)
+	local function press(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if startDrag(input) then
+				updateFromX(input.Position.X)
+			end
+		end
+	end
+
+	Common.connect(ctx, track.InputBegan, press)
 	local hit = P.create("TextButton", {
 		BackgroundTransparency = 1,
 		Text = "",
@@ -159,31 +163,7 @@ return function(section: Instance, spec, ctx)
 		Position = UDim2.new(LABEL_SHARE, 0, 0, 0),
 		Parent = row,
 	}) :: TextButton
-	Common.connect(ctx, hit.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if activeInput then return end
-			activeInput = input
-			updateFromX(input.Position.X)
-		end
-	end)
-
-	ctx.maid:give(UserInputService.InputChanged:Connect(function(input)
-		if not activeInput then
-			return
-		end
-		if activeInput.UserInputType == Enum.UserInputType.Touch then
-			if input == activeInput then
-				updateFromX(input.Position.X)
-			end
-		elseif input.UserInputType == Enum.UserInputType.MouseMovement then
-			updateFromX(input.Position.X)
-		end
-	end))
-	ctx.maid:give(UserInputService.InputEnded:Connect(function(input)
-		if input == activeInput then
-			activeInput = nil
-		end
-	end))
+	Common.connect(ctx, hit.InputBegan, press)
 
 	Common.onTheme(ctx, function()
 		Editor.BackgroundColor3 = theme.control;

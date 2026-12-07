@@ -236,13 +236,10 @@ return function(section: Instance, spec, ctx)
 	}
 end]];
 		["ui/components/colorpicker.lua"] = [[
-local Services = require("core/services.lua")
 local Util = require("core/util.lua")
 local Theme = require("ui/theme.lua")
 local P = require("ui/primitives.lua")
 local Common = require("ui/components/common.lua")
-
-local UserInputService = Services.UserInputService
 
 return function(section: Instance, spec, ctx)
 	local theme = ctx.theme
@@ -427,8 +424,6 @@ return function(section: Instance, spec, ctx)
 		end)
 	end
 
-	local activeSVInput: InputObject? = nil
-	local activeHueInput: InputObject? = nil
 	local function updateSV(px: number, py: number)
 		local pos = svBox.AbsolutePosition
 		local size = svBox.AbsoluteSize
@@ -443,39 +438,31 @@ return function(section: Instance, spec, ctx)
 		applyToConfig(true)
 	end
 
+	-- One gesture drives either the SV square or the hue bar, never both at once.
+	local dragTarget: string? = nil
+	local startDrag = Common.drag(ctx, function(input)
+		if dragTarget == "sv" then
+			updateSV(input.Position.X, input.Position.Y)
+		elseif dragTarget == "hue" then
+			updateHue(input.Position.Y)
+		end
+	end)
+	local function isPress(input): boolean
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+
 	Common.connect(ctx, svBox.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if activeSVInput or activeHueInput then return end
-			activeSVInput = input
-			activeHueInput = nil
+		if isPress(input) and startDrag(input) then
+			dragTarget = "sv"
 			updateSV(input.Position.X, input.Position.Y)
 		end
 	end)
 	Common.connect(ctx, hueBar.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if activeSVInput or activeHueInput then return end
-			activeHueInput = input
-			activeSVInput = nil
+		if isPress(input) and startDrag(input) then
+			dragTarget = "hue"
 			updateHue(input.Position.Y)
 		end
 	end)
-	ctx.maid:give(UserInputService.InputChanged:Connect(function(input)
-		if activeSVInput and ((activeSVInput.UserInputType == Enum.UserInputType.Touch and input == activeSVInput)
-			or (activeSVInput.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType == Enum.UserInputType.MouseMovement)) then
-			updateSV(input.Position.X, input.Position.Y)
-		elseif activeHueInput and ((activeHueInput.UserInputType == Enum.UserInputType.Touch and input == activeHueInput)
-			or (activeHueInput.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType == Enum.UserInputType.MouseMovement)) then
-			updateHue(input.Position.Y)
-		end
-	end))
-	ctx.maid:give(UserInputService.InputEnded:Connect(function(input)
-		if input == activeSVInput then
-			activeSVInput = nil
-		end
-		if input == activeHueInput then
-			activeHueInput = nil
-		end
-	end))
 
 	local open = false
 	Common.connect(ctx, swatchBtn.MouseButton1Click, function()
@@ -502,8 +489,11 @@ end]];
 -- listeners, and the standard row / field / clickable building blocks.
 
 -- Dependencies
+local Services = require( "core/services.lua" );
 local P = require( "ui/primitives.lua" );
 local Runtime = require( "core/runtime.lua" );
+
+local UserInputService = Services.UserInputService;
 
 -- Main
 local Common = { };
@@ -552,6 +542,67 @@ function Common.connect( Context: any, Signal: RBXScriptSignal, Callback: ( ...a
 	end
 
 	return Connection;
+end
+
+-- One press-and-drag gesture. The global move and release listeners exist only while a press is held: a
+-- control that kept them for its whole life ran a Lua callback on every mouse move for every slider in the
+-- menu. Returns Start( Input ), which begins a drag and reports false while one is already held. The build
+-- maid gets a single stop, so repeated drags never grow it.
+function Common.drag( Context: any, OnMove: ( InputObject ) -> ( ), OnEnd: ( ( ) -> ( ) )? ): ( InputObject ) -> boolean
+	local ActiveInput: InputObject? = nil;
+	local MoveConnection: RBXScriptConnection? = nil;
+	local EndConnection: RBXScriptConnection? = nil;
+
+	local function Stop( )
+		if ( MoveConnection ) then
+			MoveConnection : Disconnect( );
+			MoveConnection = nil;
+		end
+
+		if ( EndConnection ) then
+			EndConnection : Disconnect( );
+			EndConnection = nil;
+		end
+
+		ActiveInput = nil;
+	end
+
+	if ( Context and Context.maid ) then
+		Context.maid : give( Stop );
+	end
+
+	return function( Input: InputObject ): boolean
+		if ( ActiveInput ) then
+			return false;
+		end
+
+		ActiveInput = Input;
+
+		local Touch = Input.UserInputType == Enum.UserInputType.Touch;
+
+		MoveConnection = UserInputService.InputChanged : Connect( function( Changed: InputObject )
+			if ( Touch and Changed ~= Input ) then
+				return;
+			end
+
+			if ( not Touch ) and ( Changed.UserInputType ~= Enum.UserInputType.MouseMovement ) then
+				return;
+			end
+
+			Common.safeCall( Context, "drag move", OnMove, Changed );
+		end );
+
+		EndConnection = UserInputService.InputEnded : Connect( function( Ended: InputObject )
+			if ( Ended ~= Input ) then
+				return;
+			end
+
+			Stop( );
+			Common.safeCall( Context, "drag end", OnEnd );
+		end );
+
+		return true;
+	end;
 end
 
 function Common.onTheme( Context: any, Callback: any ): any
@@ -2359,7 +2410,6 @@ return function(section: Instance, spec, ctx)
 		Editor.Text = tostring( value );
 	end );
 
-	local activeInput: InputObject? = nil
 	local function updateFromX(x: number)
 		local absPos = track.AbsolutePosition.X
 		local absSize = track.AbsoluteSize.X
@@ -2367,13 +2417,18 @@ return function(section: Instance, spec, ctx)
 		control.set(minV + alpha * (maxV - minV))
 	end
 
-	Common.connect(ctx, track.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if activeInput then return end
-			activeInput = input
-			updateFromX(input.Position.X)
-		end
+	local startDrag = Common.drag(ctx, function(input)
+		updateFromX(input.Position.X)
 	end)
+	local function press(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if startDrag(input) then
+				updateFromX(input.Position.X)
+			end
+		end
+	end
+
+	Common.connect(ctx, track.InputBegan, press)
 	local hit = P.create("TextButton", {
 		BackgroundTransparency = 1,
 		Text = "",
@@ -2381,31 +2436,7 @@ return function(section: Instance, spec, ctx)
 		Position = UDim2.new(LABEL_SHARE, 0, 0, 0),
 		Parent = row,
 	}) :: TextButton
-	Common.connect(ctx, hit.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if activeInput then return end
-			activeInput = input
-			updateFromX(input.Position.X)
-		end
-	end)
-
-	ctx.maid:give(UserInputService.InputChanged:Connect(function(input)
-		if not activeInput then
-			return
-		end
-		if activeInput.UserInputType == Enum.UserInputType.Touch then
-			if input == activeInput then
-				updateFromX(input.Position.X)
-			end
-		elseif input.UserInputType == Enum.UserInputType.MouseMovement then
-			updateFromX(input.Position.X)
-		end
-	end))
-	ctx.maid:give(UserInputService.InputEnded:Connect(function(input)
-		if input == activeInput then
-			activeInput = nil
-		end
-	end))
+	Common.connect(ctx, hit.InputBegan, press)
 
 	Common.onTheme(ctx, function()
 		Editor.BackgroundColor3 = theme.control;

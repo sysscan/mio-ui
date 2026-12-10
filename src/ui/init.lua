@@ -1143,6 +1143,8 @@ function UI.create(opts)
 					end;
 				}, hubCtx );
 				RefreshList( );
+				-- Row and button colours are read when built, so a theme change rebuilds the list.
+				ctx.onTheme( RefreshList );
 
 				local Share = ConfigsPage : addSection( "Share", { collapsible = false } );
 				local ImportHost = P.create( "Frame", { Size = UDim2.new( 1, 0, 0, 22 ), BackgroundTransparency = 1, Parent = Share } );
@@ -1337,6 +1339,7 @@ function UI.create(opts)
 
 			KeybindList = settingsPage : addSection( "Keybinds" );
 			FillKeybinds( );
+			ctx.onTheme( FillKeybinds );
 		end
 
 		local SettingsIndex = #window.pages;
